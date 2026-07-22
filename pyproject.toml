@@ -1,0 +1,16 @@
+[project]
+name = "agent-investor"
+version = "0.1.0"
+description = "LangGraph 投资助手 Agent 系统"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,27 @@
+# 框架
+langgraph>=0.4.0
+langchain-core>=0.3.0
+
+# LLM
+openai
+
+# 数据
+akshare
+pandas
+
+# 图表
+matplotlib
+
+# 数据校验
+pydantic>=2.0
+
+# 测试
+pytest>=8.0
+pytest-cov
+
+# 代码质量
+ruff
+
+# 工具
+python-dotenv
+requests
