@@ -19,13 +19,29 @@ class AgentState(BaseModel):
     publish → publish_result
     """
 
-    # Node 1 (collect) 写入：akshare 采集的原始行情数据
-    # 结构：{"date", "open", "high", "low", "close", "volume", "history": [...]}
+    # Node 1 (collect) 写入：多市场全景数据
+    # 结构：
+    # {
+    #   "date": "2026-07-25",
+    #   "a_shares": {
+    #     "上证指数": {"code","date","open","high","low","close","volume","change_pct","history":[...]},
+    #     "深证成指": {...}, "创业板指": {...}, "科创50": {...}
+    #   },
+    #   "us_indices": {
+    #     "纳斯达克": {"name","date","close","change_pct","history":[...]},
+    #     "标普500": {...}
+    #   },
+    #   "valuation": {
+    #     "上证指数_PE": {...}, "上证指数_PB": {...},
+    #     "深证成指_PE": {...}, ...
+    #   }
+    # }
     raw_data: Optional[dict] = None
 
-    # Node 2 (analyze) 写入：DeepSeek 返回的分析报告 + 图表路径
-    # 结构：{"report": {"summary", "trend", "key_level", "risk", "focus_tomorrow"},
-    #        "chart_path": "output/2026-07-24/chart.png"}
+    # Node 2 (analyze) 写入：DeepSeek 分析报告 + 两张图表路径
+    # 结构：{"report": {"summary","trend","sector_rotation","valuation_note","risk"},
+    #        "chart_comparison": "output/2026-07-25/chart_comparison.png",  ← A股+美股对比
+    #        "chart_valuation": "output/2026-07-25/chart_valuation.png"}      ← PE/PB估值
     analysis: Optional[dict] = None
 
     # Node 3 (content) 写入：小红书风格的文案（纯文本字符串）

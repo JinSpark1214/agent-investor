@@ -1,9 +1,9 @@
-"""Node 4: 发布 — 飞书群消息推送 + 本地存档"""
+"""Node 4: 发布 — 飞书群消息推送（文字+图片） + 本地存档"""
 
 import json
 import logging
 import os
-from datetime import datetime
+from pathlib import Path
 
 import requests
 
@@ -18,51 +18,71 @@ FEISHU_TOKEN_URL = (
 FEISHU_MSG_URL = (
     "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id"
 )
+FEISHU_IMG_URL = "https://open.feishu.cn/open-apis/im/v1/images"
 
+
+# ═══════════════════════════════════════════
+# 主节点
+# ═══════════════════════════════════════════
 
 def publish_node(state: AgentState) -> dict:
     """
-    Node 4：发布 — 推送到飞书群 + 本地存档。
+    Node 4：发布 — 飞书推送（文字 + 双图） + 本地存档。
 
-    输入：state.draft（content 节点产出的小红书文案）
-    输出：state.publish_result（发布状态）
-
-    工作流程：
-    1. 检查 draft 是否为空
-    2. 本地存档（保存 raw_data.json + analysis.json + draft.md）
-    3. 如果配置了飞书，推送消息到群
+    推送顺序：文字 → 对比图 → 估值图
+    存档：raw_data.json + analysis.json + draft.md + 两张图
     """
-    logger.info("[publish] 开始发布...")
+    logger.info("[publish] ===== 开始发布 =====")
 
     draft = state.draft or ""
     if not draft:
-        logger.warning("[publish] 无文案，跳过发布")
-        return {"publish_result": {"feishu": "skipped", "archive": "skipped"}}
+        logger.warning("[publish] 无文案，跳过")
+        return {"publish_result": {"feishu": "skipped", "feishu_images": "skipped", "archive": "skipped"}}
 
-    # 先存档（总是执行），再推送飞书（可选）
-    result = {"feishu": "skipped", "archive": _archive(state)}
+    # 1. 先存档
+    archive_path = _archive(state)
+    result: dict = {"archive": archive_path, "feishu": "skipped", "feishu_images": []}
 
-    chat_id = os.getenv("FEISHU_CHAT_ID")  # 从 .env 读 Chat ID
-    if chat_id:
-        result["feishu"] = _send_feishu(chat_id, draft)
-    else:
+    # 2. 飞书推送
+    chat_id = os.getenv("FEISHU_CHAT_ID")
+    if not chat_id:
         logger.info("[publish] FEISHU_CHAT_ID 未配置，仅本地存档")
+        return {"publish_result": result}
 
-    logger.info(f"[publish] 完成 | {result}")
+    # 2a. 发文字
+    result["feishu"] = _send_feishu_text(chat_id, draft)
+
+    # 2b. 发图：对比图 + 估值图
+    analysis = state.analysis or {}
+    img_results: list[str] = []
+
+    chart_comparison = analysis.get("chart_comparison", "")
+    chart_valuation = analysis.get("chart_valuation", "")
+
+    for label, path in [("对比图", chart_comparison), ("估值图", chart_valuation)]:
+        if path and os.path.isfile(path):
+            img_key = _upload_feishu_image(chat_id, path)
+            if img_key:
+                status = _send_feishu_image(chat_id, img_key)
+                img_results.append(f"{label}: {status}")
+            else:
+                img_results.append(f"{label}: 上传失败")
+        else:
+            img_results.append(f"{label}: 无图片({path})")
+
+    result["feishu_images"] = img_results
+    logger.info(f"[publish] 完成 | 文字={result['feishu']} 图片={img_results}")
     return {"publish_result": result}
 
 
-# ─── 飞书相关 ───
+# ═══════════════════════════════════════════
+# 飞书 Token
+# ═══════════════════════════════════════════
 
 def _get_feishu_token() -> str:
-    """
-    获取飞书 tenant_access_token（有效期 2 小时）。
-
-    调用飞书认证接口，用 App ID + App Secret 换一个临时 token，
-    后续发消息需要这个 token 放在 Authorization 头里。
-    """
-    app_id = os.getenv("FEISHU_APP_ID")  # 从 .env 读
-    app_secret = os.getenv("FEISHU_APP_SECRET")  # 从 .env 读
+    """获取飞书 tenant_access_token（有效期 2 小时）"""
+    app_id = os.getenv("FEISHU_APP_ID")
+    app_secret = os.getenv("FEISHU_APP_SECRET")
 
     r = requests.post(
         FEISHU_TOKEN_URL,
@@ -75,29 +95,19 @@ def _get_feishu_token() -> str:
     return data["tenant_access_token"]
 
 
-def _send_feishu(chat_id: str, text: str) -> str:
-    """
-    给飞书群发文本消息。
+# ═══════════════════════════════════════════
+# 飞书：发文字
+# ═══════════════════════════════════════════
 
-    参数：
-        chat_id: 飞书群聊 ID（从飞书开发者后台获取）
-        text:    要发送的消息内容
-
-    返回：
-        "ok" 或 "err(错误码: 错误信息)" 或 "err(异常信息)"
-    """
+def _send_feishu_text(chat_id: str, text: str) -> str:
+    """给飞书群发纯文本消息"""
     try:
-        # 1. 先拿 token
         token = _get_feishu_token()
-
-        # 2. 构造消息体：飞书文本消息的 content 必须是 JSON 字符串
         body = {
-            "receive_id": chat_id,  # 发给哪个群
-            "msg_type": "text",  # 纯文本消息
-            "content": json.dumps({"text": f"📊 今日复盘\n\n{text}"}),
+            "receive_id": chat_id,
+            "msg_type": "text",
+            "content": json.dumps({"text": f"📊 每日复盘\n\n{text}"}),
         }
-
-        # 3. 发 HTTP POST 请求
         r = requests.post(
             FEISHU_MSG_URL,
             json=body,
@@ -110,44 +120,126 @@ def _send_feishu(chat_id: str, text: str) -> str:
         data = r.json()
         ok = data.get("code") == 0
         status = "ok" if ok else f"err({data.get('code')}: {data.get('msg')})"
-        logger.info(f"[publish] 飞书 → {status}")
+        logger.info(f"[publish] 飞书文字 → {status}")
         return status
     except Exception as e:
-        logger.error(f"[publish] 飞书失败: {e}")
+        logger.error(f"[publish] 飞书文字失败: {e}")
         return f"err({e})"
 
 
-# ─── 本地存档 ───
+# ═══════════════════════════════════════════
+# 飞书：上传图片 → 获取 image_key
+# ═══════════════════════════════════════════
+
+def _upload_feishu_image(chat_id: str, filepath: str) -> str | None:
+    """
+    上传图片到飞书，返回 image_key。
+
+    飞书发图片不能直接传文件路径，需要先上传到飞书服务器，
+    拿到 image_key 后再用这个 key 发消息。
+    """
+    try:
+        token = _get_feishu_token()
+        filename = os.path.basename(filepath)
+
+        with open(filepath, "rb") as f:
+            r = requests.post(
+                FEISHU_IMG_URL,
+                files={"image": (filename, f, "image/png")},
+                data={"image_type": "message"},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=30,
+            )
+        data = r.json()
+        if data.get("code") != 0:
+            logger.error(f"[publish] 图片上传失败: {data}")
+            return None
+
+        image_key = data["data"]["image_key"]
+        logger.info(f"[publish] 图片上传成功 → {image_key}")
+        return image_key
+
+    except Exception as e:
+        logger.error(f"[publish] 图片上传异常: {e}")
+        return None
+
+
+# ═══════════════════════════════════════════
+# 飞书：发图片
+# ═══════════════════════════════════════════
+
+def _send_feishu_image(chat_id: str, image_key: str) -> str:
+    """用 image_key 给飞书群发图片消息"""
+    try:
+        token = _get_feishu_token()
+        body = {
+            "receive_id": chat_id,
+            "msg_type": "image",
+            "content": json.dumps({"image_key": image_key}),
+        }
+        r = requests.post(
+            FEISHU_MSG_URL,
+            json=body,
+            timeout=10,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+        )
+        data = r.json()
+        ok = data.get("code") == 0
+        status = "ok" if ok else f"err({data.get('code')}: {data.get('msg')})"
+        logger.info(f"[publish] 飞书图片 → {status}")
+        return status
+    except Exception as e:
+        logger.error(f"[publish] 飞书图片失败: {e}")
+        return f"err({e})"
+
+
+# ═══════════════════════════════════════════
+# 本地存档
+# ═══════════════════════════════════════════
 
 def _archive(state: AgentState) -> str:
     """
-    本地存档：把本轮的原始数据、分析报告、文案保存到 output/日期/ 目录。
+    本地存档：保存所有产出到 output/日期/ 目录。
 
-    保存三个文件：
-        raw_data.json  — 行情数据
-        analysis.json  — DeepSeek 分析报告
-        draft.md       — 小红书文案
-
-    返回：
-        存档目录路径，如 "output/2026-07-24/"
+    保存文件：
+        raw_data.json      — 完整行情数据
+        analysis.json      — DeepSeek 分析报告（不含图表路径）
+        draft.md           — 小红书文案
+        chart_comparison.png — A股美股对比图
+        chart_valuation.png  — PE/PB 估值图
     """
-    # 用今天的日期做目录名
-    today = datetime.now().strftime("%Y-%m-%d")
-    out_dir = os.path.join("output", today)
-    os.makedirs(out_dir, exist_ok=True)  # 自动创建目录
+    from datetime import datetime
 
-    # 从 state 取数据
+    today = datetime.now().strftime("%Y-%m-%d")
+    out_dir = Path("output") / today
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     raw = state.raw_data or {}
     analysis = state.analysis or {}
     draft = state.draft or ""
 
-    # 写三个文件
-    with open(os.path.join(out_dir, "raw_data.json"), "w", encoding="utf-8") as f:
+    # JSON 文件
+    with open(out_dir / "raw_data.json", "w", encoding="utf-8") as f:
         json.dump(raw, f, ensure_ascii=False, indent=2, default=str)
-    with open(os.path.join(out_dir, "analysis.json"), "w", encoding="utf-8") as f:
+    with open(out_dir / "analysis.json", "w", encoding="utf-8") as f:
         json.dump(analysis, f, ensure_ascii=False, indent=2, default=str)
-    with open(os.path.join(out_dir, "draft.md"), "w", encoding="utf-8") as f:
+
+    # Markdown 文案
+    with open(out_dir / "draft.md", "w", encoding="utf-8") as f:
         f.write(draft)
 
-    logger.info(f"[publish] 本地存档 → output/{today}/")
-    return f"output/{today}/"
+    # 复制图表到存档目录（如果在其他位置）
+    import shutil
+
+    for key in ["chart_comparison", "chart_valuation"]:
+        src = analysis.get(key, "")
+        if src and os.path.isfile(src):
+            dst = out_dir / os.path.basename(src)
+            if os.path.abspath(src) != os.path.abspath(str(dst)):
+                shutil.copy2(src, dst)
+
+    logger.info(f"[publish] 本地存档 → {out_dir}")
+    return str(out_dir)

@@ -38,11 +38,18 @@ def main() -> None:
 
     # 打印最终结果摘要
     logger.info("========== 全链路完成 ==========")
+    raw = result.get("raw_data") or {}
+    analysis = result.get("analysis") or {}
+    a_count = len(raw.get("a_shares", {})) if raw else 0
+    us_count = len(raw.get("us_indices", {})) if raw else 0
+
     logger.info(
-        f"最终 State: raw_data={bool(result.get('raw_data'))}, "
-        f"analysis={bool(result.get('analysis'))}, "
+        f"最终 State: "
+        f"A股{a_count}个, 美股{us_count}个, "
         f"draft={len(result.get('draft', '') or '')}字, "
-        f"publish={result.get('publish_result')}"
+        f"对比图={bool(analysis.get('chart_comparison'))}, "
+        f"估值图={bool(analysis.get('chart_valuation'))}, "
+        f"发布={result.get('publish_result')}"
     )
 
 

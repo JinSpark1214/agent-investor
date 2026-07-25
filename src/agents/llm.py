@@ -45,7 +45,7 @@ def chat(prompt: str, system: str = "", json_mode: bool = False) -> str:
 
     # 组装消息列表：system 在 user 前面
     kwargs: dict = {
-        "model": "deepseek-chat",
+        "model": os.getenv("DEEPSEEK_MODEL", "deepseek-v4-pro"),
         "messages": [],
     }
 
