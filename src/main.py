@@ -44,8 +44,8 @@ def main() -> None:
 
     logger.info(
         f"最终 State: "
-        f"A股{run_summary['a_share_ok']}/4, "
-        f"美股{run_summary['us_index_ok']}/2, "
+        f"A股{run_summary['a_share_ok']}/{run_summary['a_share_target_count']}, "
+        f"美股{run_summary['us_index_ok']}/{run_summary['us_index_target_count']}, "
         f"估值结论={run_summary['valuation_status']}, "
         f"draft={len(result.get('draft', '') or '')}字, "
         f"对比图={bool(analysis.get('chart_comparison'))}, "

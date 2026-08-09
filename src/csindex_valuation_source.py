@@ -17,6 +17,7 @@ from .valuation import (
 CSINDEX_VALUATION_URL = "https://www.csindex.com.cn/csindex-home/data-service/indexValuation"
 CSINDEX_TARGETS = {
     "上证指数": "000001",
+    "沪深300": "000300",
     "科创50": "000688",
 }
 REQUEST_TIMEOUT_SECONDS = 10

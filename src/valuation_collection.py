@@ -1,4 +1,4 @@
-"""组合两个官方来源，生成四个目标指数的估值状态。"""
+"""组合两个官方来源，生成五个目标指数的估值状态。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ CsindexFetcher = Callable[[str], ValuationRecord]
 
 
 class ValuationCollectionReport(TypedDict):
-    """四个目标的逐条状态和估值结论质量摘要。"""
+    """五个目标的逐条状态和估值结论质量摘要。"""
 
     results: dict[str, ValuationResult]
     quality: ValuationQualitySummary

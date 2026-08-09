@@ -13,9 +13,10 @@ from .models import AgentState
 logger = logging.getLogger(__name__)
 
 # ─── 指数配置 ───
-# A股4大指数 → akshare symbol（新浪接口）
+# A股5个指数 → akshare symbol（新浪接口）
 A_SHARE_INDICES = {
     "上证指数": "sh000001",
+    "沪深300": "sh000300",
     "深证成指": "sz399001",
     "创业板指": "sz399006",
     "科创50": "sh000688",
@@ -71,7 +72,7 @@ def _fetch_a_index(name: str, code: str) -> dict:
 
 
 def _fetch_valuation() -> ValuationCollectionReport:
-    """使用国证和中证官方来源，返回四个目标的状态与质量摘要。"""
+    """使用国证和中证官方来源，返回五个目标的状态与质量摘要。"""
     return collect_official_valuations()
 
 
@@ -163,7 +164,7 @@ def collect_node(state: AgentState) -> dict:
     Node 1：多市场全景数据采集。
 
     采集内容：
-      1. A股4大指数 — 行情 + 近5日走势
+      1. A股5个指数 — 行情 + 近5日走势
       2. PE/PB 估值 — 各指数市盈率/市净率
       3. 美股2大指数 — 收盘 + 涨跌幅 + 近5日走势
 
@@ -174,13 +175,13 @@ def collect_node(state: AgentState) -> dict:
             "us_indices": {"纳斯达克": {...}, "标普500": {...}},
             "valuation": {
                 "results": {"上证指数": {"status": "complete", ...}, ...},
-                "quality": {"conclusion_status": "ready" | "blocked", ...}
+                "quality": {"conclusion_status": "ready" | "limited" | "blocked", ...}
             }
         }}
     """
     logger.info("[collect] ===== 多市场数据采集开始 =====")
 
-    # 1. A股4大指数
+    # 1. A股5个指数
     a_shares: dict = {}
     for name, code in A_SHARE_INDICES.items():
         logger.info(f"[collect] 拉取 {name} ({code}) ...")
@@ -217,8 +218,10 @@ def collect_node(state: AgentState) -> dict:
     conclusion_status = valuation_quality["conclusion_status"]
 
     logger.info(
-        f"[collect] 完成 | A股 {a_ok}/4 | 美股 {us_ok}/2 | "
-        f"估值 {valuation_ok}/4 | 估值结论 {conclusion_status}"
+        f"[collect] 完成 | A股 {a_ok}/{len(A_SHARE_INDICES)} | "
+        f"美股 {us_ok}/{len(US_INDICES)} | "
+        f"估值 {valuation_ok}/{valuation_quality['target_count']} | "
+        f"估值结论 {conclusion_status}"
     )
 
     return {"raw_data": raw_data}

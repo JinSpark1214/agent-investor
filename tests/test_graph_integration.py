@@ -26,7 +26,7 @@ def _market_record(name, code):
     }
 
 
-def _blocked_valuation_report():
+def _limited_valuation_report():
     results = {}
     for name, definition in TARGET_INDICES.items():
         results[name] = {
@@ -56,7 +56,7 @@ def _blocked_valuation_report():
     }
 
 
-def test_real_nodes_keep_working_when_only_valuation_is_blocked(monkeypatch):
+def test_real_nodes_keep_working_with_limited_valuation_scope(monkeypatch):
     monkeypatch.setattr(
         collector_module,
         "_fetch_a_index",
@@ -70,7 +70,7 @@ def test_real_nodes_keep_working_when_only_valuation_is_blocked(monkeypatch):
     monkeypatch.setattr(
         collector_module,
         "_fetch_valuation",
-        _blocked_valuation_report,
+        _limited_valuation_report,
     )
     monkeypatch.setattr(
         analyzer_module,
@@ -80,7 +80,7 @@ def test_real_nodes_keep_working_when_only_valuation_is_blocked(monkeypatch):
     monkeypatch.setattr(
         analyzer_module,
         "_generate_valuation_chart",
-        lambda raw_data: "",
+        lambda raw_data: "output/chart_valuation.png",
     )
     monkeypatch.setattr(
         analyzer_module,
@@ -112,9 +112,10 @@ def test_real_nodes_keep_working_when_only_valuation_is_blocked(monkeypatch):
     result = graph_module.build_graph().invoke(AgentState())
     summary = summarize_run(result)
 
-    assert result["analysis"]["report"]["valuation_note"] == ("估值数据不完整，本次未生成估值结论")
+    assert "科创50估值便宜" not in result["analysis"]["report"]["valuation_note"]
+    assert "科创50因同日 PE/PB 数据不完整" in (result["analysis"]["report"]["valuation_note"])
     assert "便宜" not in result["draft"]
     assert "A股主要指数上涨1%" in result["draft"]
     assert result["publish_result"]["archive"] == "output/fixed-integration-run"
     assert summary["status"] == "partial"
-    assert summary["issues"] == ["估值结论已阻止"]
+    assert summary["issues"] == ["估值比较范围受限"]

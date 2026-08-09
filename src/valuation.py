@@ -46,6 +46,7 @@ class IndexDefinition(TypedDict):
 
 TARGET_INDICES: dict[str, IndexDefinition] = {
     "上证指数": {"code": "000001", "source": "csindex"},
+    "沪深300": {"code": "000300", "source": "csindex"},
     "深证成指": {"code": "399001", "source": "cnindex"},
     "创业板指": {"code": "399006", "source": "cnindex"},
     "科创50": {"code": "000688", "source": "csindex"},

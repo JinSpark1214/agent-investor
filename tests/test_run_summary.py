@@ -6,7 +6,7 @@ from src.run_summary import summarize_run
 def _successful_result():
     return {
         "raw_data": {
-            "a_shares": {f"A{i}": {"close": 3000 + i} for i in range(4)},
+            "a_shares": {f"A{i}": {"close": 3000 + i} for i in range(5)},
             "us_indices": {f"US{i}": {"close": 10000 + i} for i in range(2)},
             "valuation": {"quality": {"conclusion_status": "ready"}},
         },
@@ -41,6 +41,17 @@ def test_useful_output_with_blocked_valuation_is_partial():
     assert summary["draft_created"] is True
     assert summary["archive_created"] is True
     assert summary["issues"] == ["估值结论已阻止"]
+
+
+def test_limited_valuation_with_chart_is_partial_but_not_blocked():
+    result = deepcopy(_successful_result())
+    result["raw_data"]["valuation"]["quality"]["conclusion_status"] = "limited"
+
+    summary = summarize_run(result)
+
+    assert summary["status"] == "partial"
+    assert summary["a_share_target_count"] == 5
+    assert summary["issues"] == ["估值比较范围受限"]
 
 
 def test_missing_report_draft_and_archive_is_failed():

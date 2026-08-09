@@ -15,6 +15,11 @@ import numpy as np
 # 自动运行只保存图片，固定使用不需要桌面窗口的绘图后端。
 matplotlib.use("Agg")
 
+from ..valuation import TARGET_INDICES
+from ..valuation_guard import (
+    limited_valuation_notice,
+    remove_excluded_target_valuation_claims,
+)
 from .llm import chat
 from .models import AgentState
 
@@ -47,17 +52,17 @@ ANALYSIS_SYSTEM_PROMPT = """你是一个每日市场复盘分析人。你的定�
 
 ⸻ 怎么写 ⸻
 - 客观、克制、不渲染——数据摆在前面，结论放在后面
-- A股4大指数逐个过（上证/深证/创业板/科创50），每个两句话：涨跌 + 成交量信号
+- A股5个指数逐个过（上证/沪深300/深证/创业板/科创50），每个两句话：涨跌 + 成交量信号
 - 美股2大指数简评（纳指/标普），一句带过涨跌
 - 横向对比：A股自身分化方向（大票 vs 小票 vs 科技），A股 vs 美股的方向是否同频
-- PE/PB估值面：仅在输入允许生成估值结论时分析；否则明确写“数据不完整，未生成估值结论”
+- PE/PB估值面：只能比较输入明确列出的同日完整指数；不得评价被排除的指数
 - 风险提示：今天有没有值得警惕的信号（放量跌、分化极端、估值异常等）
 
 ⸻ 输出格式 ⸻
 严格JSON，字段含义：
 - overview: 一句话全景概括（30字以内）
-- a_shares: A股4指数逐个复盘，key为指数名
-  （"上证指数"/"深证成指"/"创业板指"/"科创50"），value为两句话
+- a_shares: A股5指数逐个复盘，key为指数名
+  （"上证指数"/"沪深300"/"深证成指"/"创业板指"/"科创50"），value为两句话
 - us_note: 美股一句话简评
 - cross_compare: A股分化 + 中美对比（100字以内）
 - valuation_note: PE/PB估值面分析（80字以内）
@@ -65,19 +70,25 @@ ANALYSIS_SYSTEM_PROMPT = """你是一个每日市场复盘分析人。你的定�
 
 只输出JSON，不要其他文字。"""
 
-VALUATION_TARGETS = ("上证指数", "深证成指", "创业板指", "科创50")
+VALUATION_TARGETS = tuple(TARGET_INDICES)
 BLOCKED_VALUATION_NOTE = "估值数据不完整，本次未生成估值结论"
 
 
-def _complete_valuation_records(valuation: dict) -> dict[str, dict] | None:
-    """只有质量状态和四条记录都完整时，才返回可用于结论的数据。"""
+def _comparable_valuation_records(valuation: dict) -> dict[str, dict] | None:
+    """只返回质量摘要明确允许参与同日比较的记录。"""
     quality = valuation.get("quality", {})
     if quality.get("can_generate_conclusion") is not True:
         return None
 
+    comparable_targets = quality.get("comparable_targets")
+    if not isinstance(comparable_targets, list) or len(comparable_targets) < 2:
+        return None
+
     results = valuation.get("results", {})
     complete_records: dict[str, dict] = {}
-    for name in VALUATION_TARGETS:
+    for name in comparable_targets:
+        if name not in TARGET_INDICES:
+            return None
         result = results.get(name, {})
         record = result.get("record")
         if result.get("status") != "complete" or not isinstance(record, dict):
@@ -136,7 +147,7 @@ def _align_comparison_series(
 
 def _generate_comparison_chart(raw_data: dict, output_dir: Path | None = None) -> str:
     """
-    画 A股4指数 + 美股2指数 的归一化走势对比图。
+    画 A股5指数 + 美股2指数 的归一化走势对比图。
 
     思路：不同指数点位差几个数量级（上证3000 vs 纳指20000），
     直接放一起没法看。所以归一化——以5日第一天为基准100，
@@ -151,6 +162,7 @@ def _generate_comparison_chart(raw_data: dict, output_dir: Path | None = None) -
 
     colors_a = {
         "上证指数": "#e74c3c",
+        "沪深300": "#c0392b",
         "深证成指": "#e67e22",
         "创业板指": "#3498db",
         "科创50": "#9b59b6",
@@ -215,20 +227,20 @@ def _generate_comparison_chart(raw_data: dict, output_dir: Path | None = None) -
 
 def _generate_valuation_chart(raw_data: dict, output_dir: Path | None = None) -> str:
     """
-    画 A股4大指数 PE / PB 分组柱状图。
+    画当前同日可比指数的 PE / PB 分组柱状图。
 
     左边一组柱子 = PE（市盈率），右边一组 = PB（市净率），
-    每组4根柱子对应4个指数，直观看谁贵谁便宜。
+    每根柱子只对应质量摘要允许进入比较范围的指数。
     """
     valuation = raw_data.get("valuation", {})
-    records = _complete_valuation_records(valuation)
+    records = _comparable_valuation_records(valuation)
     if records is None:
         quality = valuation.get("quality", {})
         issues = quality.get("issues", ["估值状态或记录不完整"])
-        logger.warning(f"[analyze] 估值结论被阻止，跳过估值图: {issues}")
+        logger.warning(f"[analyze] 没有安全的同日估值比较范围，跳过估值图: {issues}")
         return ""
 
-    targets = list(VALUATION_TARGETS)
+    targets = list(records)
     try:
         pe_values = [float(records[name]["pe_ttm"]) for name in targets]
         pb_values = [float(records[name]["pb"]) for name in targets]
@@ -236,7 +248,8 @@ def _generate_valuation_chart(raw_data: dict, output_dir: Path | None = None) ->
         logger.warning(f"[analyze] 统一估值字段无效，跳过估值图: {exc}")
         return ""
 
-    date = raw_data.get("date", "unknown")[:10]
+    quality = valuation.get("quality", {})
+    date = str(quality.get("comparison_date") or raw_data.get("date", "unknown"))[:10]
     target_dir = output_dir or Path("output") / date
     target_dir.mkdir(parents=True, exist_ok=True)
     chart_path = target_dir / "chart_valuation.png"
@@ -279,7 +292,12 @@ def _generate_valuation_chart(raw_data: dict, output_dir: Path | None = None) ->
                 color="#e67e22",
             )
 
-    ax.set_title(f"主要指数 PE / PB 估值 ({date})", fontsize=14, fontweight="bold")
+    scope_label = "限定范围" if quality.get("conclusion_status") == "limited" else "完整范围"
+    ax.set_title(
+        f"主要指数 PE / PB 估值 · {scope_label} ({date})",
+        fontsize=14,
+        fontweight="bold",
+    )
     ax.set_xticks(x)
     ax.set_xticklabels(targets)
     ax.legend(framealpha=0.9)
@@ -317,7 +335,9 @@ def analyze_node(state: AgentState) -> dict:
     a_shares = raw.get("a_shares", {})
     us_indices = raw.get("us_indices", {})
     valuation = raw.get("valuation", {})
-    valuation_records = _complete_valuation_records(valuation)
+    valuation_records = _comparable_valuation_records(valuation)
+    valuation_quality = valuation.get("quality", {})
+    valuation_status = valuation_quality.get("conclusion_status")
 
     # 同时生成两张图（matplotlib 不是线程安全的，顺序执行）
     chart_comparison = _generate_comparison_chart(raw)
@@ -328,7 +348,7 @@ def analyze_node(state: AgentState) -> dict:
 
     # A股部分
     prompt_parts.append("## A股指数行情")
-    for name in ["上证指数", "深证成指", "创业板指", "科创50"]:
+    for name in VALUATION_TARGETS:
         d = a_shares.get(name, {})
         if d and "error" not in d:
             prompt_parts.append(
@@ -351,15 +371,20 @@ def analyze_node(state: AgentState) -> dict:
     # PE/PB 估值
     prompt_parts.append("\n## PE/PB 估值")
     if valuation_records is None:
-        quality = valuation.get("quality", {})
-        issues = quality.get("issues") or ["估值状态或记录不完整"]
+        issues = valuation_quality.get("issues") or ["估值状态或记录不完整"]
         issues_text = "；".join(str(issue) for issue in issues)
         prompt_parts.append("- 状态：数据不完整，禁止生成估值结论")
         prompt_parts.append(f"- 原因：{issues_text}")
     else:
-        prompt_parts.append("- 状态：可以生成完整估值结论")
-        for name in VALUATION_TARGETS:
-            record = valuation_records[name]
+        if valuation_status == "limited":
+            excluded = valuation_quality.get("excluded_targets") or []
+            prompt_parts.append("- 状态：只能在限定范围内生成估值比较")
+            prompt_parts.append(f"- 允许比较：{'、'.join(valuation_records)}")
+            prompt_parts.append(f"- 禁止评价：{'、'.join(excluded)}")
+            prompt_parts.append("- 规则：被排除指数仍可分析行情，但不得判断其估值贵、便宜或合理")
+        else:
+            prompt_parts.append("- 状态：可以生成完整估值结论")
+        for name, record in valuation_records.items():
             prompt_parts.append(
                 f"- {name}：PE={record['pe_ttm']}，PB={record['pb']}，"
                 f"日期={record['date']}，来源={record['source']}"
@@ -373,6 +398,15 @@ def analyze_node(state: AgentState) -> dict:
         report = json.loads(response)
         if valuation_records is None:
             report["valuation_note"] = BLOCKED_VALUATION_NOTE
+        elif valuation_status == "limited":
+            excluded = valuation_quality.get("excluded_targets") or []
+            original_note = str(report.get("valuation_note") or "")
+            safe_note = remove_excluded_target_valuation_claims(
+                original_note,
+                excluded,
+            )
+            notice = limited_valuation_notice(excluded)
+            report["valuation_note"] = " ".join(part for part in (safe_note, notice) if part)
         logger.info(f"[analyze] 分析完成 | {report.get('overview', '')}")
     except Exception as e:
         logger.error(f"[analyze] DeepSeek 失败: {e}")
