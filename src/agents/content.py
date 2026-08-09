@@ -1,8 +1,12 @@
 """Node 3: 内容生成 — 把全景分析转成小红书口吻复盘贴"""
 
 import logging
-import re
 
+from ..valuation_guard import (
+    limited_valuation_notice,
+    remove_all_valuation_claims,
+    remove_excluded_target_valuation_claims,
+)
 from .llm import chat
 from .models import AgentState
 
@@ -20,7 +24,7 @@ CONTENT_SYSTEM_PROMPT = """你是一个资深投资人，风格定位：
 - 每个要点一段，每段不超过3行
 - 使用当前可用数据中的数字，不得补写缺失数据
 - A股和美股各提一次，中美联动说出判断
-- 只有估值质量允许时才能判断贵、便宜或合理
+- 只有估值质量允许时才能判断贵、便宜或合理，且不得评价被排除的指数
 - 结尾一个互动问题，引导评论区讨论
 - 全文200字左右
 
@@ -30,19 +34,6 @@ CONTENT_SYSTEM_PROMPT = """你是一个资深投资人，风格定位：
 - 可以表达观点，但要说明依据"""
 
 BLOCKED_VALUATION_NOTICE = "估值数据不完整，本次未生成估值结论。"
-BLOCKED_VALUATION_TERMS = (
-    "估值",
-    "PE",
-    "PB",
-    "市盈率",
-    "市净率",
-    "便宜",
-    "低估",
-    "高估",
-    "偏贵",
-    "过贵",
-    "贵了",
-)
 
 
 def _valuation_conclusion_blocked(state: AgentState) -> bool:
@@ -55,16 +46,25 @@ def _valuation_conclusion_blocked(state: AgentState) -> bool:
 
 def _remove_blocked_valuation_claims(draft: str) -> str:
     """删除不受数据支持的估值句子，并加入固定说明。"""
-    segments = re.findall(r"[^。！？!?\n]+[。！？!?]?|\n+", draft)
-    kept_segments = [
-        segment
-        for segment in segments
-        if not any(term in segment.upper() for term in BLOCKED_VALUATION_TERMS)
-    ]
-    cleaned = "".join(kept_segments).strip()
+    cleaned = remove_all_valuation_claims(draft)
     if cleaned:
         return f"{cleaned}\n\n{BLOCKED_VALUATION_NOTICE}"
     return BLOCKED_VALUATION_NOTICE
+
+
+def _valuation_quality(state: AgentState) -> dict:
+    raw_data = state.raw_data or {}
+    valuation = raw_data.get("valuation") or {}
+    return valuation.get("quality") or {}
+
+
+def _apply_limited_valuation_guard(draft: str, excluded_targets: list[str]) -> str:
+    """保留可比指数判断，删除被排除指数的估值判断并补披露。"""
+    cleaned = remove_excluded_target_valuation_claims(draft, excluded_targets)
+    notice = limited_valuation_notice(excluded_targets)
+    if cleaned and notice:
+        return f"{cleaned}\n\n{notice}"
+    return cleaned or notice
 
 
 def content_node(state: AgentState) -> dict:
@@ -105,12 +105,22 @@ def content_node(state: AgentState) -> dict:
     # 估值
     val_note = report.get("valuation_note", "")
 
+    valuation_quality = _valuation_quality(state)
     valuation_blocked = _valuation_conclusion_blocked(state)
-    valuation_rule = (
-        "估值数据不可用于结论；禁止写PE/PB、贵、便宜、高估或低估，只能说明本次未生成估值结论。"
-        if valuation_blocked
-        else "估值数据可用，可以根据分析报告生成估值判断。"
-    )
+    valuation_limited = valuation_quality.get("conclusion_status") == "limited"
+    comparable_targets = valuation_quality.get("comparable_targets") or []
+    excluded_targets = valuation_quality.get("excluded_targets") or []
+    if valuation_blocked:
+        valuation_rule = (
+            "估值数据不可用于结论；禁止写PE/PB、贵、便宜、高估或低估，只能说明本次未生成估值结论。"
+        )
+    elif valuation_limited:
+        valuation_rule = (
+            f"估值只能比较{'、'.join(comparable_targets)}；"
+            f"禁止评价{'、'.join(excluded_targets)}的估值，并说明其未参与比较。"
+        )
+    else:
+        valuation_rule = "估值数据可用，可以根据分析报告生成估值判断。"
 
     # 风险
     risk = report.get("risk", "无")
@@ -140,6 +150,11 @@ A股各指数：
             safe_draft = _remove_blocked_valuation_claims(draft)
             if safe_draft != draft.strip():
                 logger.warning("[content] 已删除不受数据支持的估值句子")
+            draft = safe_draft
+        elif valuation_limited:
+            safe_draft = _apply_limited_valuation_guard(draft, excluded_targets)
+            if safe_draft != draft.strip():
+                logger.warning("[content] 已删除被排除指数的不受支持估值句子")
             draft = safe_draft
         logger.info(f"[content] 文案生成完成 | {len(draft)}字")
     except Exception as e:

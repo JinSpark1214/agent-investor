@@ -34,10 +34,13 @@ def _fixed_valuation_report():
     return {
         "results": results,
         "quality": {
-            "conclusion_status": "blocked",
-            "can_generate_conclusion": False,
-            "target_count": 4,
-            "complete_count": 3,
+            "conclusion_status": "limited",
+            "can_generate_conclusion": True,
+            "comparable_targets": ["上证指数", "沪深300", "深证成指", "创业板指"],
+            "excluded_targets": ["科创50"],
+            "comparison_date": "2026-07-29",
+            "target_count": 5,
+            "complete_count": 4,
             "incomplete_count": 1,
             "error_count": 0,
             "issues": ["科创50: 缺少同日 PB"],
@@ -65,7 +68,7 @@ def test_fetch_valuation_uses_official_collection(monkeypatch):
     assert result == fixed_report
 
 
-def test_collect_node_keeps_other_markets_when_valuation_is_blocked(monkeypatch):
+def test_collect_node_keeps_all_markets_when_valuation_scope_is_limited(monkeypatch):
     fixed_report = _fixed_valuation_report()
 
     monkeypatch.setattr(
@@ -93,7 +96,7 @@ def test_collect_node_keeps_other_markets_when_valuation_is_blocked(monkeypatch)
     result = collector.collect_node(AgentState())
     raw_data = result["raw_data"]
 
-    assert len(raw_data["a_shares"]) == 4
+    assert len(raw_data["a_shares"]) == 5
     assert len(raw_data["us_indices"]) == 2
     assert raw_data["valuation"] == fixed_report
-    assert raw_data["valuation"]["quality"]["conclusion_status"] == "blocked"
+    assert raw_data["valuation"]["quality"]["conclusion_status"] == "limited"

@@ -16,12 +16,24 @@ def test_valuation_chart_reads_unified_pe_ttm_field(tmp_path: Path):
                 name: {"status": "complete", "record": {"pe_ttm": pe, "pb": pb}}
                 for name, pe, pb in [
                     ("上证指数", 12.5, 1.3),
+                    ("沪深300", 13.8, 1.4),
                     ("深证成指", 20.1, 2.2),
                     ("创业板指", 31.8, 4.1),
                     ("科创50", 42.6, 4.8),
                 ]
             },
-            "quality": {"can_generate_conclusion": True},
+            "quality": {
+                "conclusion_status": "ready",
+                "can_generate_conclusion": True,
+                "comparable_targets": [
+                    "上证指数",
+                    "沪深300",
+                    "深证成指",
+                    "创业板指",
+                    "科创50",
+                ],
+                "comparison_date": "2026-07-23",
+            },
         },
     }
 

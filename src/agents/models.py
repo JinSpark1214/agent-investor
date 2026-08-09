@@ -37,9 +37,10 @@ class AgentState(BaseModel):
     #   "valuation": {
     #     "results": {
     #       "上证指数": {"status","can_use_for_conclusion","record","message"},
-    #       "深证成指": {...}, "创业板指": {...}, "科创50": {...}
+    #       "沪深300": {...}, "深证成指": {...},
+    #       "创业板指": {...}, "科创50": {...}
     #     },
-    #     "quality": {"conclusion_status","can_generate_conclusion",...}
+    #     "quality": {"conclusion_status","comparable_targets",...}
     #   }
     # }
     raw_data: Optional[dict] = None

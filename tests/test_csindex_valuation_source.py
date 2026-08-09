@@ -22,6 +22,12 @@ FIXED_CSINDEX_RESPONSE = {
             },
             {
                 "tradeDate": "20260729",
+                "indexName": "沪深300",
+                "peg": 13.88,
+                "pb": 1.42,
+            },
+            {
+                "tradeDate": "20260729",
                 "indexName": "上证50",
                 "peg": 11.73,
                 "pb": 1.17,
@@ -82,6 +88,21 @@ def test_reports_star_50_missing_same_day_pb():
 
     with pytest.raises(ValuationDataError, match="无法取得同日 PB"):
         fetch_csindex_valuation("科创50", session=session)
+
+
+def test_fetches_csi_300_from_fixed_csindex_response():
+    session = FakeSession([FakeResponse(FIXED_CSINDEX_RESPONSE)])
+
+    result = fetch_csindex_valuation("沪深300", session=session)
+
+    assert result == {
+        "date": "2026-07-29",
+        "name": "沪深300",
+        "code": "000300",
+        "pe_ttm": 13.88,
+        "pb": 1.42,
+        "source": "中证指数",
+    }
 
 
 def test_reports_csindex_network_failure():

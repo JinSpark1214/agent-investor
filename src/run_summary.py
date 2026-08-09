@@ -5,13 +5,20 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal, TypedDict
 
+from .valuation import TARGET_INDICES
+
+A_SHARE_TARGET_COUNT = len(TARGET_INDICES)
+US_INDEX_TARGET_COUNT = 2
+
 
 class RunSummary(TypedDict):
     """程序结束时用于日志和验收的简要状态。"""
 
     status: Literal["success", "partial", "failed"]
     a_share_ok: int
+    a_share_target_count: int
     us_index_ok: int
+    us_index_target_count: int
     valuation_status: str
     draft_created: bool
     archive_created: bool
@@ -32,15 +39,17 @@ def summarize_run(result: Mapping[str, Any]) -> RunSummary:
     if not raw_data:
         critical_issues.append("未产生原始数据")
     else:
-        if a_share_ok < 4:
-            partial_issues.append(f"A股行情仅成功 {a_share_ok}/4")
-        if us_index_ok < 2:
-            partial_issues.append(f"美股行情仅成功 {us_index_ok}/2")
+        if a_share_ok < A_SHARE_TARGET_COUNT:
+            partial_issues.append(f"A股行情仅成功 {a_share_ok}/{A_SHARE_TARGET_COUNT}")
+        if us_index_ok < US_INDEX_TARGET_COUNT:
+            partial_issues.append(f"美股行情仅成功 {us_index_ok}/{US_INDEX_TARGET_COUNT}")
 
     valuation = raw_data.get("valuation") or {}
     valuation_quality = valuation.get("quality") or {}
     valuation_status = str(valuation_quality.get("conclusion_status", "missing"))
-    if raw_data and valuation_status != "ready":
+    if raw_data and valuation_status == "limited":
+        partial_issues.append("估值比较范围受限")
+    elif raw_data and valuation_status != "ready":
         partial_issues.append("估值结论已阻止")
 
     analysis = result.get("analysis") or {}
@@ -50,7 +59,7 @@ def summarize_run(result: Mapping[str, Any]) -> RunSummary:
     elif not analysis.get("chart_comparison"):
         partial_issues.append("行情对比图未生成")
 
-    if valuation_status == "ready" and not analysis.get("chart_valuation"):
+    if valuation_status in {"ready", "limited"} and not analysis.get("chart_valuation"):
         partial_issues.append("估值图未生成")
 
     draft_created = bool(result.get("draft"))
@@ -77,7 +86,9 @@ def summarize_run(result: Mapping[str, Any]) -> RunSummary:
     return {
         "status": status,
         "a_share_ok": a_share_ok,
+        "a_share_target_count": A_SHARE_TARGET_COUNT,
         "us_index_ok": us_index_ok,
+        "us_index_target_count": US_INDEX_TARGET_COUNT,
         "valuation_status": valuation_status,
         "draft_created": draft_created,
         "archive_created": archive_created,

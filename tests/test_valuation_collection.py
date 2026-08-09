@@ -17,7 +17,7 @@ def _record(name, source):
     }
 
 
-def test_combines_two_mock_sources_into_four_statuses():
+def test_combines_two_mock_sources_into_five_statuses():
     calls = {"cnindex": 0, "csindex": []}
 
     def fake_cnindex():
@@ -40,19 +40,23 @@ def test_combines_two_mock_sources_into_four_statuses():
 
     assert calls == {
         "cnindex": 1,
-        "csindex": ["上证指数", "科创50"],
+        "csindex": ["上证指数", "沪深300", "科创50"],
     }
     assert {name: result["status"] for name, result in report["results"].items()} == {
         "深证成指": "complete",
         "创业板指": "complete",
         "上证指数": "complete",
+        "沪深300": "complete",
         "科创50": "incomplete",
     }
     assert report["quality"] == {
-        "conclusion_status": "blocked",
-        "can_generate_conclusion": False,
-        "target_count": 4,
-        "complete_count": 3,
+        "conclusion_status": "limited",
+        "can_generate_conclusion": True,
+        "comparable_targets": ["上证指数", "沪深300", "深证成指", "创业板指"],
+        "excluded_targets": ["科创50"],
+        "comparison_date": "2026-07-29",
+        "target_count": 5,
+        "complete_count": 4,
         "incomplete_count": 1,
         "error_count": 0,
         "issues": ["科创50: 缺少同日 PB"],
@@ -77,9 +81,10 @@ def test_one_cnindex_failure_marks_both_cnindex_targets_as_error():
     assert calls["cnindex"] == 1
     assert report["results"]["深证成指"]["status"] == "error"
     assert report["results"]["创业板指"]["status"] == "error"
-    assert report["quality"]["complete_count"] == 2
+    assert report["quality"]["complete_count"] == 3
     assert report["quality"]["error_count"] == 2
-    assert report["quality"]["can_generate_conclusion"] is False
+    assert report["quality"]["conclusion_status"] == "limited"
+    assert report["quality"]["can_generate_conclusion"] is True
 
 
 def test_missing_one_record_does_not_discard_other_complete_records():
@@ -96,5 +101,5 @@ def test_missing_one_record_does_not_discard_other_complete_records():
 
     assert report["results"]["深证成指"]["status"] == "complete"
     assert report["results"]["创业板指"]["status"] == "incomplete"
-    assert report["quality"]["complete_count"] == 3
+    assert report["quality"]["complete_count"] == 4
     assert report["quality"]["incomplete_count"] == 1
