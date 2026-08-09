@@ -1,6 +1,7 @@
 """Node 3: 内容生成 — 把全景分析转成小红书口吻复盘贴"""
 
 import logging
+import re
 
 from .llm import chat
 from .models import AgentState
@@ -8,7 +9,7 @@ from .models import AgentState
 logger = logging.getLogger(__name__)
 
 # ─── 系统提示词：小红书复盘帖风格 ───
-CONTENT_SYSTEM_PROMPT = """你是一个小红书投资博主，风格定位：
+CONTENT_SYSTEM_PROMPT = """你是一个资深投资人，风格定位：
 
 ⸻ 你是谁 ⸻
 不是财经大V，不是卖方分析师——是一个自己有持仓、每天认真做复盘的人。
@@ -17,24 +18,61 @@ CONTENT_SYSTEM_PROMPT = """你是一个小红书投资博主，风格定位：
 ⸻ 写作规则 ⸻
 - 开头直接说今天市场怎么样，不用"今日收评"这种标题
 - 每个要点一段，每段不超过3行
-- 一定要带数字（涨跌幅、PE倍数），无数字无说服力
+- 使用当前可用数据中的数字，不得补写缺失数据
 - A股和美股各提一次，中美联动说出判断
-- 估值面至少提一句（贵了/便宜了/合理）
+- 只有估值质量允许时才能判断贵、便宜或合理
 - 结尾一个互动问题，引导评论区讨论
 - 全文200字左右
 
 ⸻ 人设边界 ⸻
 - 可以说"我觉得"、"我在看"
-- 不荐股、不喊单、不给具体买卖建议
+- 不荐股、不喊单
 - 可以表达观点，但要说明依据"""
+
+BLOCKED_VALUATION_NOTICE = "估值数据不完整，本次未生成估值结论。"
+BLOCKED_VALUATION_TERMS = (
+    "估值",
+    "PE",
+    "PB",
+    "市盈率",
+    "市净率",
+    "便宜",
+    "低估",
+    "高估",
+    "偏贵",
+    "过贵",
+    "贵了",
+)
+
+
+def _valuation_conclusion_blocked(state: AgentState) -> bool:
+    """只在上游明确返回 False 时启用估值结论防护。"""
+    raw_data = state.raw_data or {}
+    valuation = raw_data.get("valuation") or {}
+    quality = valuation.get("quality") or {}
+    return quality.get("can_generate_conclusion") is False
+
+
+def _remove_blocked_valuation_claims(draft: str) -> str:
+    """删除不受数据支持的估值句子，并加入固定说明。"""
+    segments = re.findall(r"[^。！？!?\n]+[。！？!?]?|\n+", draft)
+    kept_segments = [
+        segment
+        for segment in segments
+        if not any(term in segment.upper() for term in BLOCKED_VALUATION_TERMS)
+    ]
+    cleaned = "".join(kept_segments).strip()
+    if cleaned:
+        return f"{cleaned}\n\n{BLOCKED_VALUATION_NOTICE}"
+    return BLOCKED_VALUATION_NOTICE
 
 
 def content_node(state: AgentState) -> dict:
     """
-    Node 3：把全景分析转成小红书风格复盘帖。
+    Node 3：把全景分析转成资深复盘帖。
 
     输入：state.analysis（analyze 节点产出的 JSON 报告）
-    输出：state.draft（纯文本小红书文案）
+    输出：state.draft（纯文本文案）
     """
     logger.info("[content] 开始生成文案...")
 
@@ -67,6 +105,13 @@ def content_node(state: AgentState) -> dict:
     # 估值
     val_note = report.get("valuation_note", "")
 
+    valuation_blocked = _valuation_conclusion_blocked(state)
+    valuation_rule = (
+        "估值数据不可用于结论；禁止写PE/PB、贵、便宜、高估或低估，只能说明本次未生成估值结论。"
+        if valuation_blocked
+        else "估值数据可用，可以根据分析报告生成估值判断。"
+    )
+
     # 风险
     risk = report.get("risk", "无")
 
@@ -83,12 +128,19 @@ A股各指数：
 
 估值面：{val_note}
 
+估值规则：{valuation_rule}
+
 风险：{risk}
 
 要求：散户复盘口吻，有数字有判断，200字左右，结尾带互动。"""
 
     try:
         draft = chat(prompt, system=CONTENT_SYSTEM_PROMPT)
+        if valuation_blocked:
+            safe_draft = _remove_blocked_valuation_claims(draft)
+            if safe_draft != draft.strip():
+                logger.warning("[content] 已删除不受数据支持的估值句子")
+            draft = safe_draft
         logger.info(f"[content] 文案生成完成 | {len(draft)}字")
     except Exception as e:
         logger.error(f"[content] 生成失败: {e}")

@@ -2,12 +2,18 @@
 
 import json
 import logging
+from datetime import date, datetime
 from pathlib import Path
 
+import matplotlib
+import matplotlib.dates as mdates
+import matplotlib.font_manager as fm
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
-import matplotlib.font_manager as fm
 import numpy as np
+
+# 自动运行只保存图片，固定使用不需要桌面窗口的绘图后端。
+matplotlib.use("Agg")
 
 from .llm import chat
 from .models import AgentState
@@ -36,7 +42,7 @@ else:
 ANALYSIS_SYSTEM_PROMPT = """你是一个每日市场复盘分析人。你的定位：
 
 ⸻ 你是谁 ⸻
-不是自媒体博主，不是投资顾问，是一个用数据说话的市场观察者。
+是一个用数据说话的市场观察者。
 你的读者是有投资经验的人，他们需要的是冷静的行情梳理，不是情绪。
 
 ⸻ 怎么写 ⸻
@@ -44,13 +50,14 @@ ANALYSIS_SYSTEM_PROMPT = """你是一个每日市场复盘分析人。你的定�
 - A股4大指数逐个过（上证/深证/创业板/科创50），每个两句话：涨跌 + 成交量信号
 - 美股2大指数简评（纳指/标普），一句带过涨跌
 - 横向对比：A股自身分化方向（大票 vs 小票 vs 科技），A股 vs 美股的方向是否同频
-- PE/PB估值面：哪些指数偏高、哪些偏低，放在历史分位里说
+- PE/PB估值面：仅在输入允许生成估值结论时分析；否则明确写“数据不完整，未生成估值结论”
 - 风险提示：今天有没有值得警惕的信号（放量跌、分化极端、估值异常等）
 
 ⸻ 输出格式 ⸻
 严格JSON，字段含义：
 - overview: 一句话全景概括（30字以内）
-- a_shares: A股4指数逐个复盘，key为指数名（"上证指数"/"深证成指"/"创业板指"/"科创50"），value为两句话
+- a_shares: A股4指数逐个复盘，key为指数名
+  （"上证指数"/"深证成指"/"创业板指"/"科创50"），value为两句话
 - us_note: 美股一句话简评
 - cross_compare: A股分化 + 中美对比（100字以内）
 - valuation_note: PE/PB估值面分析（80字以内）
@@ -58,10 +65,74 @@ ANALYSIS_SYSTEM_PROMPT = """你是一个每日市场复盘分析人。你的定�
 
 只输出JSON，不要其他文字。"""
 
+VALUATION_TARGETS = ("上证指数", "深证成指", "创业板指", "科创50")
+BLOCKED_VALUATION_NOTE = "估值数据不完整，本次未生成估值结论"
+
+
+def _complete_valuation_records(valuation: dict) -> dict[str, dict] | None:
+    """只有质量状态和四条记录都完整时，才返回可用于结论的数据。"""
+    quality = valuation.get("quality", {})
+    if quality.get("can_generate_conclusion") is not True:
+        return None
+
+    results = valuation.get("results", {})
+    complete_records: dict[str, dict] = {}
+    for name in VALUATION_TARGETS:
+        result = results.get(name, {})
+        record = result.get("record")
+        if result.get("status") != "complete" or not isinstance(record, dict):
+            return None
+        complete_records[name] = record
+
+    return complete_records
+
+
+def _parse_history_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return datetime.fromisoformat(str(value).strip()).date()
+
+
+def _align_comparison_series(
+    all_series: list[tuple[str, list[dict], str]],
+):
+    """按真实日期排序，并让所有曲线使用同一个基准日。"""
+    date_maps = []
+    for name, history, color in all_series:
+        date_map = {}
+        for point in history:
+            try:
+                trade_date = _parse_history_date(point["date"])
+                date_map[trade_date] = float(point["close"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        if date_map:
+            date_maps.append((name, date_map, color))
+
+    if not date_maps:
+        return None
+
+    common_dates = set.intersection(*(set(date_map) for _, date_map, _ in date_maps))
+    if not common_dates:
+        return None
+
+    base_date = min(common_dates)
+    prepared_series = []
+    for name, date_map, color in date_maps:
+        dates = sorted(trade_date for trade_date in date_map if trade_date >= base_date)
+        base_close = date_map[base_date] or 1
+        normalized = [date_map[trade_date] / base_close * 100 for trade_date in dates]
+        prepared_series.append((name, dates, normalized, color))
+
+    return base_date, prepared_series
+
 
 # ═══════════════════════════════════════════
 # 图表1：A股 + 美股对比走势（归一化，base=100）
 # ═══════════════════════════════════════════
+
 
 def _generate_comparison_chart(raw_data: dict, output_dir: Path | None = None) -> str:
     """
@@ -78,8 +149,12 @@ def _generate_comparison_chart(raw_data: dict, output_dir: Path | None = None) -
     all_series: list[tuple[str, list[dict], str]] = []
     #                 名称      日期+收盘  颜色
 
-    colors_a = {"上证指数": "#e74c3c", "深证成指": "#e67e22",
-                "创业板指": "#3498db", "科创50": "#9b59b6"}
+    colors_a = {
+        "上证指数": "#e74c3c",
+        "深证成指": "#e67e22",
+        "创业板指": "#3498db",
+        "科创50": "#9b59b6",
+    }
     colors_us = {"纳斯达克": "#2ecc71", "标普500": "#1abc9c"}
 
     for name, data in a_shares.items():
@@ -94,6 +169,12 @@ def _generate_comparison_chart(raw_data: dict, output_dir: Path | None = None) -
         logger.warning("[analyze] 无有效数据，跳过对比图")
         return ""
 
+    aligned_series = _align_comparison_series(all_series)
+    if aligned_series is None:
+        logger.warning("[analyze] 指数没有共同交易日，跳过对比图")
+        return ""
+    base_date, prepared_series = aligned_series
+
     # 确定输出路径
     date = raw_data.get("date", "unknown")[:10]
     target_dir = output_dir or Path("output") / date
@@ -102,22 +183,23 @@ def _generate_comparison_chart(raw_data: dict, output_dir: Path | None = None) -
 
     fig, ax = plt.subplots(figsize=(12, 6))
 
-    for name, history, color in all_series:
-        closes = [h["close"] for h in history]
-        dates = [h["date"] for h in history]
-        # 归一化：base = 第一天 = 100
-        base = closes[0] if closes[0] != 0 else 1
-        normalized = [c / base * 100 for c in closes]
+    for name, dates, normalized, color in prepared_series:
         ax.plot(dates, normalized, marker="o", linewidth=2, color=color, label=name)
 
     ax.axhline(y=100, color="#ccc", linestyle="--", linewidth=0.8)
-    ax.set_title(f"指数走势对比 · 5日基准=100 ({date})", fontsize=14, fontweight="bold")
+    ax.set_title(
+        f"指数走势对比 · 共同基准日 {base_date.isoformat()}=100（截至{date}）",
+        fontsize=14,
+        fontweight="bold",
+    )
     ax.set_xlabel("日期")
-    ax.set_ylabel("归一化走势 (首日=100)")
+    ax.set_ylabel("归一化走势（共同基准日=100）")
     ax.legend(loc="best", framealpha=0.9)
     ax.grid(True, alpha=0.3)
     ax.yaxis.set_major_formatter(mticker.FormatStrFormatter("%.1f"))
-    plt.xticks(rotation=30)
+    ax.xaxis.set_major_locator(mdates.DayLocator())
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d"))
+    fig.autofmt_xdate(rotation=30)
     plt.tight_layout()
     plt.savefig(chart_path, dpi=150, bbox_inches="tight")
     plt.close()
@@ -130,6 +212,7 @@ def _generate_comparison_chart(raw_data: dict, output_dir: Path | None = None) -
 # 图表2：PE/PB 估值柱状图
 # ═══════════════════════════════════════════
 
+
 def _generate_valuation_chart(raw_data: dict, output_dir: Path | None = None) -> str:
     """
     画 A股4大指数 PE / PB 分组柱状图。
@@ -138,38 +221,19 @@ def _generate_valuation_chart(raw_data: dict, output_dir: Path | None = None) ->
     每组4根柱子对应4个指数，直观看谁贵谁便宜。
     """
     valuation = raw_data.get("valuation", {})
-    targets = ["上证指数", "深证成指", "创业板指", "科创50"]
+    records = _complete_valuation_records(valuation)
+    if records is None:
+        quality = valuation.get("quality", {})
+        issues = quality.get("issues", ["估值状态或记录不完整"])
+        logger.warning(f"[analyze] 估值结论被阻止，跳过估值图: {issues}")
+        return ""
 
-    # 提取 PE 和 PB 数值
-    pe_values: list[float] = []
-    pb_values: list[float] = []
-
-    # PE/PB 数据的字段名依 akshare 返回而定，常见为 "市盈率" / "市净率" 或 "PE" / "PB"
-    for name in targets:
-        pe_data = valuation.get(f"{name}_PE", {})
-        pb_data = valuation.get(f"{name}_PB", {})
-
-        # 尝试多种可能的 key
-        pe_val = None
-        for key in ["市盈率", "PE", "pe", "ttm", "TTM"]:
-            v = pe_data.get(key)
-            if v is not None and str(v).replace(".", "").replace("-", "").isdigit():
-                pe_val = float(v)
-                break
-
-        pb_val = None
-        for key in ["市净率", "PB", "pb"]:
-            v = pb_data.get(key)
-            if v is not None and str(v).replace(".", "").replace("-", "").isdigit():
-                pb_val = float(v)
-                break
-
-        pe_values.append(pe_val if pe_val else 0)
-        pb_values.append(pb_val if pb_val else 0)
-
-    # 如果全为0，说明数据没拉到，生成空图
-    if all(v == 0 for v in pe_values + pb_values):
-        logger.warning("[analyze] PE/PB 数据全为空，跳过估值图")
+    targets = list(VALUATION_TARGETS)
+    try:
+        pe_values = [float(records[name]["pe_ttm"]) for name in targets]
+        pb_values = [float(records[name]["pb"]) for name in targets]
+    except (KeyError, TypeError, ValueError) as exc:
+        logger.warning(f"[analyze] 统一估值字段无效，跳过估值图: {exc}")
         return ""
 
     date = raw_data.get("date", "unknown")[:10]
@@ -182,22 +246,38 @@ def _generate_valuation_chart(raw_data: dict, output_dir: Path | None = None) ->
     x = np.arange(len(targets))
     width = 0.35
 
-    bars_pe = ax.bar(x - width / 2, pe_values, width, label="PE (市盈率)",
-                     color="#3498db", edgecolor="white")
-    bars_pb = ax.bar(x + width / 2, pb_values, width, label="PB (市净率)",
-                     color="#e67e22", edgecolor="white")
+    bars_pe = ax.bar(
+        x - width / 2, pe_values, width, label="PE (市盈率)", color="#3498db", edgecolor="white"
+    )
+    bars_pb = ax.bar(
+        x + width / 2, pb_values, width, label="PB (市净率)", color="#e67e22", edgecolor="white"
+    )
 
     # 在柱子上方标数值
     for bar in bars_pe:
         h = bar.get_height()
         if h > 0:
-            ax.text(bar.get_x() + bar.get_width() / 2, h + 0.3, f"{h:.1f}",
-                    ha="center", va="bottom", fontsize=8, color="#3498db")
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                h + 0.3,
+                f"{h:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                color="#3498db",
+            )
     for bar in bars_pb:
         h = bar.get_height()
         if h > 0:
-            ax.text(bar.get_x() + bar.get_width() / 2, h + 0.3, f"{h:.1f}",
-                    ha="center", va="bottom", fontsize=8, color="#e67e22")
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                h + 0.3,
+                f"{h:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                color="#e67e22",
+            )
 
     ax.set_title(f"主要指数 PE / PB 估值 ({date})", fontsize=14, fontweight="bold")
     ax.set_xticks(x)
@@ -215,6 +295,7 @@ def _generate_valuation_chart(raw_data: dict, output_dir: Path | None = None) ->
 # ═══════════════════════════════════════════
 # 分析主节点（LangGraph Node 2）
 # ═══════════════════════════════════════════
+
 
 def analyze_node(state: AgentState) -> dict:
     """
@@ -236,6 +317,7 @@ def analyze_node(state: AgentState) -> dict:
     a_shares = raw.get("a_shares", {})
     us_indices = raw.get("us_indices", {})
     valuation = raw.get("valuation", {})
+    valuation_records = _complete_valuation_records(valuation)
 
     # 同时生成两张图（matplotlib 不是线程安全的，顺序执行）
     chart_comparison = _generate_comparison_chart(raw)
@@ -262,18 +344,26 @@ def analyze_node(state: AgentState) -> dict:
     for name in ["纳斯达克", "标普500"]:
         d = us_indices.get(name, {})
         if d and "error" not in d:
-            prompt_parts.append(
-                f"- {name}：收 {d.get('close')}，涨跌 {d.get('change_pct', '?')}%"
-            )
+            prompt_parts.append(f"- {name}：收 {d.get('close')}，涨跌 {d.get('change_pct', '?')}%")
         else:
             prompt_parts.append(f"- {name}：数据缺失")
 
     # PE/PB 估值
     prompt_parts.append("\n## PE/PB 估值")
-    for name in ["上证指数", "深证成指", "创业板指", "科创50"]:
-        pe_raw = valuation.get(f"{name}_PE", {})
-        pb_raw = valuation.get(f"{name}_PB", {})
-        prompt_parts.append(f"- {name}：PE={json.dumps(pe_raw, ensure_ascii=False, default=str)}，PB={json.dumps(pb_raw, ensure_ascii=False, default=str)}")
+    if valuation_records is None:
+        quality = valuation.get("quality", {})
+        issues = quality.get("issues") or ["估值状态或记录不完整"]
+        issues_text = "；".join(str(issue) for issue in issues)
+        prompt_parts.append("- 状态：数据不完整，禁止生成估值结论")
+        prompt_parts.append(f"- 原因：{issues_text}")
+    else:
+        prompt_parts.append("- 状态：可以生成完整估值结论")
+        for name in VALUATION_TARGETS:
+            record = valuation_records[name]
+            prompt_parts.append(
+                f"- {name}：PE={record['pe_ttm']}，PB={record['pb']}，"
+                f"日期={record['date']}，来源={record['source']}"
+            )
 
     prompt = "\n".join(prompt_parts)
 
@@ -281,6 +371,8 @@ def analyze_node(state: AgentState) -> dict:
     try:
         response = chat(prompt, system=ANALYSIS_SYSTEM_PROMPT, json_mode=True)
         report = json.loads(response)
+        if valuation_records is None:
+            report["valuation_note"] = BLOCKED_VALUATION_NOTE
         logger.info(f"[analyze] 分析完成 | {report.get('overview', '')}")
     except Exception as e:
         logger.error(f"[analyze] DeepSeek 失败: {e}")

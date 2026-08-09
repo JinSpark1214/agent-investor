@@ -18,9 +18,7 @@ def _get_client() -> OpenAI:
         # 从 .env 文件读取 API Key（main.py 启动时会 load_dotenv）
         api_key = os.getenv("DEEPSEEK_API_KEY")
         if not api_key:
-            raise RuntimeError(
-                "DEEPSEEK_API_KEY 未设置，请先复制 .env.example 为 .env 并填入 Key"
-            )
+            raise RuntimeError("DEEPSEEK_API_KEY 未设置，请先复制 .env.example 为 .env 并填入 Key")
         # DeepSeek 兼容 OpenAI SDK，只需切换 base_url
         _client = OpenAI(
             api_key=api_key,
@@ -60,9 +58,7 @@ def chat(prompt: str, system: str = "", json_mode: bool = False) -> str:
         # 告诉 DeepSeek 必须返回 JSON 格式（analyze 节点用）
         kwargs["response_format"] = {"type": "json_object"}
 
-    logger.info(
-        f"[DeepSeek] 调用中... prompt长度={len(prompt)} json_mode={json_mode}"
-    )
+    logger.info(f"[DeepSeek] 调用中... prompt长度={len(prompt)} json_mode={json_mode}")
     response = client.chat.completions.create(**kwargs)
     content = response.choices[0].message.content or ""
     logger.info(f"[DeepSeek] 返回 {len(content)} 字, tokens={response.usage}")
