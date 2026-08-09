@@ -12,18 +12,15 @@ from .models import AgentState
 logger = logging.getLogger(__name__)
 
 # 飞书 API 地址常量
-FEISHU_TOKEN_URL = (
-    "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
-)
-FEISHU_MSG_URL = (
-    "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id"
-)
+FEISHU_TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
+FEISHU_MSG_URL = "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id"
 FEISHU_IMG_URL = "https://open.feishu.cn/open-apis/im/v1/images"
 
 
 # ═══════════════════════════════════════════
 # 主节点
 # ═══════════════════════════════════════════
+
 
 def publish_node(state: AgentState) -> dict:
     """
@@ -37,7 +34,13 @@ def publish_node(state: AgentState) -> dict:
     draft = state.draft or ""
     if not draft:
         logger.warning("[publish] 无文案，跳过")
-        return {"publish_result": {"feishu": "skipped", "feishu_images": "skipped", "archive": "skipped"}}
+        return {
+            "publish_result": {
+                "feishu": "skipped",
+                "feishu_images": "skipped",
+                "archive": "skipped",
+            }
+        }
 
     # 1. 先存档
     archive_path = _archive(state)
@@ -79,6 +82,7 @@ def publish_node(state: AgentState) -> dict:
 # 飞书 Token
 # ═══════════════════════════════════════════
 
+
 def _get_feishu_token() -> str:
     """获取飞书 tenant_access_token（有效期 2 小时）"""
     app_id = os.getenv("FEISHU_APP_ID")
@@ -98,6 +102,7 @@ def _get_feishu_token() -> str:
 # ═══════════════════════════════════════════
 # 飞书：发文字
 # ═══════════════════════════════════════════
+
 
 def _send_feishu_text(chat_id: str, text: str) -> str:
     """给飞书群发纯文本消息"""
@@ -130,6 +135,7 @@ def _send_feishu_text(chat_id: str, text: str) -> str:
 # ═══════════════════════════════════════════
 # 飞书：上传图片 → 获取 image_key
 # ═══════════════════════════════════════════
+
 
 def _upload_feishu_image(chat_id: str, filepath: str) -> str | None:
     """
@@ -168,6 +174,7 @@ def _upload_feishu_image(chat_id: str, filepath: str) -> str | None:
 # 飞书：发图片
 # ═══════════════════════════════════════════
 
+
 def _send_feishu_image(chat_id: str, image_key: str) -> str:
     """用 image_key 给飞书群发图片消息"""
     try:
@@ -199,6 +206,7 @@ def _send_feishu_image(chat_id: str, image_key: str) -> str:
 # ═══════════════════════════════════════════
 # 本地存档
 # ═══════════════════════════════════════════
+
 
 def _archive(state: AgentState) -> str:
     """

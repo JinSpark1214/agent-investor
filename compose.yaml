@@ -1,0 +1,12 @@
+services:
+  agent-investor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      MPLBACKEND: Agg
+    volumes:
+      - ./output:/app/output
+    init: true

@@ -11,6 +11,7 @@ from dotenv import load_dotenv  # 读取 .env 文件中的环境变量
 
 from src.agents.models import AgentState  # 数据容器
 from src.graph import build_graph  # 图构建函数
+from src.run_summary import summarize_run  # 最终运行状态
 
 # 1. 加载 .env 文件（DEEPSEEK_API_KEY、FEISHU_APP_ID 等）
 load_dotenv()
@@ -37,20 +38,22 @@ def main() -> None:
     result = graph.invoke(initial_state)
 
     # 打印最终结果摘要
-    logger.info("========== 全链路完成 ==========")
-    raw = result.get("raw_data") or {}
+    run_summary = summarize_run(result)
+    logger.info(f"========== 全链路结束 | 状态={run_summary['status']} ==========")
     analysis = result.get("analysis") or {}
-    a_count = len(raw.get("a_shares", {})) if raw else 0
-    us_count = len(raw.get("us_indices", {})) if raw else 0
 
     logger.info(
         f"最终 State: "
-        f"A股{a_count}个, 美股{us_count}个, "
+        f"A股{run_summary['a_share_ok']}/4, "
+        f"美股{run_summary['us_index_ok']}/2, "
+        f"估值结论={run_summary['valuation_status']}, "
         f"draft={len(result.get('draft', '') or '')}字, "
         f"对比图={bool(analysis.get('chart_comparison'))}, "
         f"估值图={bool(analysis.get('chart_valuation'))}, "
         f"发布={result.get('publish_result')}"
     )
+    if run_summary["issues"]:
+        logger.warning(f"本次运行问题: {'；'.join(run_summary['issues'])}")
 
 
 # Python 惯例：只有直接运行这个文件时才执行 main()

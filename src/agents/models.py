@@ -24,7 +24,10 @@ class AgentState(BaseModel):
     # {
     #   "date": "2026-07-25",
     #   "a_shares": {
-    #     "上证指数": {"code","date","open","high","low","close","volume","change_pct","history":[...]},
+    #     "上证指数": {
+    #         "code", "date", "open", "high", "low", "close",
+    #         "volume", "change_pct", "history"
+    #     },
     #     "深证成指": {...}, "创业板指": {...}, "科创50": {...}
     #   },
     #   "us_indices": {
@@ -32,8 +35,11 @@ class AgentState(BaseModel):
     #     "标普500": {...}
     #   },
     #   "valuation": {
-    #     "上证指数_PE": {...}, "上证指数_PB": {...},
-    #     "深证成指_PE": {...}, ...
+    #     "results": {
+    #       "上证指数": {"status","can_use_for_conclusion","record","message"},
+    #       "深证成指": {...}, "创业板指": {...}, "科创50": {...}
+    #     },
+    #     "quality": {"conclusion_status","can_generate_conclusion",...}
     #   }
     # }
     raw_data: Optional[dict] = None

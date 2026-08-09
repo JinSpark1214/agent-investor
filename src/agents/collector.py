@@ -4,6 +4,10 @@ import logging
 
 import akshare as ak
 
+from ..valuation_collection import (
+    ValuationCollectionReport,
+    collect_official_valuations,
+)
 from .models import AgentState
 
 logger = logging.getLogger(__name__)
@@ -23,18 +27,9 @@ US_INDICES = {
     "标普500": ".INX",
 }
 
-# PE/PB 估值目标 → legulegu 支持的 symbol 映射
-# stock_index_pe_lg / stock_index_pb_lg 只支持特定指数列表
-# 上证指数→上证50, 深证成指→深证100, 创业板指→创业板50, 科创50→中证1000（最近似）
-VALUATION_MAPPING = {
-    "上证指数": "上证50",
-    "深证成指": "深证100",
-    "创业板指": "创业板50",
-    "科创50": "中证1000",
-}
-
 
 # ─── 单个指数抓取 ───
+
 
 def _fetch_a_index(name: str, code: str) -> dict:
     """拉单个A股指数：最新行情 + 近5日走势"""
@@ -51,7 +46,9 @@ def _fetch_a_index(name: str, code: str) -> dict:
         # 涨跌幅：当日收盘 vs 前一日收盘
         prev_close = history[-2]["close"] if len(history) >= 2 else latest.get("close", 0)
         close = float(latest.get("close", 0))
-        change_pct = round((close / prev_close - 1) * 100, 2) if prev_close and prev_close != 0 else None
+        change_pct = (
+            round((close / prev_close - 1) * 100, 2) if prev_close and prev_close != 0 else None
+        )
 
         return {
             "code": code,
@@ -72,33 +69,14 @@ def _fetch_a_index(name: str, code: str) -> dict:
 
 # ─── PE/PB 估值 ───
 
-def _fetch_pe_pb() -> dict:
-    """拉 A股4大指数的 PE / PB 估值（来自乐股乐估数据源）"""
-    result: dict = {}
 
-    for label, symbol in VALUATION_MAPPING.items():
-        # PE
-        try:
-            df_pe = ak.stock_index_pe_lg(symbol=symbol)
-            latest_pe = df_pe.tail(1).to_dict("records")[0] if len(df_pe) > 0 else {}
-            result[f"{label}_PE"] = latest_pe
-        except Exception as e:
-            logger.warning(f"[collect] {label}(→{symbol}) PE 失败: {e}")
-            result[f"{label}_PE"] = {"error": str(e)}
-
-        # PB
-        try:
-            df_pb = ak.stock_index_pb_lg(symbol=symbol)
-            latest_pb = df_pb.tail(1).to_dict("records")[0] if len(df_pb) > 0 else {}
-            result[f"{label}_PB"] = latest_pb
-        except Exception as e:
-            logger.warning(f"[collect] {label}(→{symbol}) PB 失败: {e}")
-            result[f"{label}_PB"] = {"error": str(e)}
-
-    return result
+def _fetch_valuation() -> ValuationCollectionReport:
+    """使用国证和中证官方来源，返回四个目标的状态与质量摘要。"""
+    return collect_official_valuations()
 
 
 # ─── 美股指数 ───
+
 
 def _fetch_us_index(name: str, code: str) -> dict:
     """
@@ -124,7 +102,9 @@ def _fetch_us_index(name: str, code: str) -> dict:
 
         # 涨跌幅 = 当日收盘 / 前一日收盘 - 1
         prev_close = history[-2]["close"] if len(history) >= 2 else close
-        change_pct = round((close / prev_close - 1) * 100, 2) if prev_close and prev_close != 0 else None
+        change_pct = (
+            round((close / prev_close - 1) * 100, 2) if prev_close and prev_close != 0 else None
+        )
 
         return {
             "name": name,
@@ -157,7 +137,9 @@ def _fetch_us_index_fallback(name: str) -> dict:
         close = float(latest_row.get("收盘", 0))
 
         prev_close = history[-2]["close"] if len(history) >= 2 else close
-        change_pct = round((close / prev_close - 1) * 100, 2) if prev_close and prev_close != 0 else None
+        change_pct = (
+            round((close / prev_close - 1) * 100, 2) if prev_close and prev_close != 0 else None
+        )
 
         return {
             "name": name,
@@ -175,6 +157,7 @@ def _fetch_us_index_fallback(name: str) -> dict:
 
 # ─── 采集主节点 ───
 
+
 def collect_node(state: AgentState) -> dict:
     """
     Node 1：多市场全景数据采集。
@@ -189,7 +172,10 @@ def collect_node(state: AgentState) -> dict:
             "date": "2026-07-25",
             "a_shares": {"上证指数": {...}, "深证成指": {...}, ...},
             "us_indices": {"纳斯达克": {...}, "标普500": {...}},
-            "valuation": {"上证指数_PE": {...}, "上证指数_PB": {...}, ...}
+            "valuation": {
+                "results": {"上证指数": {"status": "complete", ...}, ...},
+                "quality": {"conclusion_status": "ready" | "blocked", ...}
+            }
         }}
     """
     logger.info("[collect] ===== 多市场数据采集开始 =====")
@@ -202,7 +188,7 @@ def collect_node(state: AgentState) -> dict:
 
     # 2. PE/PB 估值
     logger.info("[collect] 拉取 PE/PB 估值 ...")
-    valuation = _fetch_pe_pb()
+    valuation = _fetch_valuation()
 
     # 3. 美股2大指数
     us_indices: dict = {}
@@ -226,11 +212,13 @@ def collect_node(state: AgentState) -> dict:
 
     a_ok = sum(1 for d in a_shares.values() if "error" not in d)
     us_ok = sum(1 for d in us_indices.values() if "error" not in d)
-    pe_ok = sum(1 for k, v in valuation.items() if "PE" in k and "error" not in v)
-    pb_ok = sum(1 for k, v in valuation.items() if "PB" in k and "error" not in v)
+    valuation_quality = valuation["quality"]
+    valuation_ok = valuation_quality["complete_count"]
+    conclusion_status = valuation_quality["conclusion_status"]
 
     logger.info(
-        f"[collect] 完成 | A股 {a_ok}/4 | 美股 {us_ok}/2 | PE {pe_ok}/4 | PB {pb_ok}/4"
+        f"[collect] 完成 | A股 {a_ok}/4 | 美股 {us_ok}/2 | "
+        f"估值 {valuation_ok}/4 | 估值结论 {conclusion_status}"
     )
 
     return {"raw_data": raw_data}
