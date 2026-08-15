@@ -1,4 +1,4 @@
-"""Node 4: 发布 — 飞书群消息推送（文字+图片） + 本地存档"""
+"""Node 4: 发布 — 私人研究汇报飞书推送（文字+图片） + 本地存档"""
 
 import json
 import logging
@@ -27,7 +27,7 @@ def publish_node(state: AgentState) -> dict:
     Node 4：发布 — 飞书推送（文字 + 双图） + 本地存档。
 
     推送顺序：文字 → 对比图 → 估值图
-    存档：raw_data.json + analysis.json + draft.md + 两张图
+    存档：raw_data.json + analysis.json + report.md + 两张图
     """
     logger.info("[publish] ===== 开始发布 =====")
 
@@ -111,7 +111,7 @@ def _send_feishu_text(chat_id: str, text: str) -> str:
         body = {
             "receive_id": chat_id,
             "msg_type": "text",
-            "content": json.dumps({"text": f"📊 每日复盘\n\n{text}"}),
+            "content": json.dumps({"text": f"📊 个人投资研究汇报\n\n{text}"}),
         }
         r = requests.post(
             FEISHU_MSG_URL,
@@ -215,7 +215,7 @@ def _archive(state: AgentState) -> str:
     保存文件：
         raw_data.json      — 完整行情数据
         analysis.json      — DeepSeek 分析报告（不含图表路径）
-        draft.md           — 小红书文案
+        report.md          — 私人投资研究汇报
         chart_comparison.png — A股美股对比图
         chart_valuation.png  — PE/PB 估值图
     """
@@ -236,7 +236,7 @@ def _archive(state: AgentState) -> str:
         json.dump(analysis, f, ensure_ascii=False, indent=2, default=str)
 
     # Markdown 文案
-    with open(out_dir / "draft.md", "w", encoding="utf-8") as f:
+    with open(out_dir / "report.md", "w", encoding="utf-8") as f:
         f.write(draft)
 
     # 复制图表到存档目录（如果在其他位置）
