@@ -16,5 +16,8 @@ output/
 .vscode/
 .idea/
 
+# Git 隔离工作区
+.worktrees/
+
 # Docker
 *.log
