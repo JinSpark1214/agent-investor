@@ -85,6 +85,33 @@ def test_limited_valuation_removes_only_excluded_target_claim(monkeypatch):
     assert "科创50因同日 PE/PB 数据不完整" in result["draft"]
 
 
+def test_limited_valuation_guard_does_not_leave_required_sections_empty(monkeypatch):
+    def fake_chat(prompt, system):
+        return """# 私人投资研究汇报
+
+## 5. 风险预警
+
+科创50估值偏贵，短期应当回避。
+
+## 6. 研究动作、触发条件与失效条件
+
+继续观察。
+
+## 7. 下一步观察
+
+下一步关注科创50估值是否回落。"""
+
+    monkeypatch.setattr(content_module, "chat", fake_chat)
+
+    result = content_module.content_node(
+        _state(can_generate_conclusion=True, conclusion_status="limited")
+    )
+
+    assert "科创50估值偏贵" not in result["draft"]
+    assert "## 5. 风险预警\n\n估值比较范围受限" in result["draft"]
+    assert "## 7. 下一步观察\n\n继续补充连续行情和完整估值数据" in result["draft"]
+
+
 def test_private_report_prompt_defines_private_structure(monkeypatch):
     captured: dict[str, str] = {}
 

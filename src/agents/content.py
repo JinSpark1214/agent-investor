@@ -52,6 +52,10 @@ CONTENT_SYSTEM_PROMPT = """你是为单一用户服务的私人投资研究助�
 - 结尾只提出一条复盘问题，帮助用户记录自己的判断和交易纪律"""
 
 BLOCKED_VALUATION_NOTICE = "估值数据不完整，本次未生成估值结论。"
+EMPTY_SECTION_FALLBACKS = {
+    "## 5. 风险预警": "估值比较范围受限，主要风险是把不完整数据误当成交易依据。",
+    "## 7. 下一步观察": "继续补充连续行情和完整估值数据，证据充分后再调整研究动作。",
+}
 
 
 def _valuation_conclusion_blocked(state: AgentState) -> bool:
@@ -65,6 +69,7 @@ def _valuation_conclusion_blocked(state: AgentState) -> bool:
 def _remove_blocked_valuation_claims(draft: str) -> str:
     """删除不受数据支持的估值句子，并加入固定说明。"""
     cleaned = remove_all_valuation_claims(draft)
+    cleaned = _fill_empty_required_sections(cleaned)
     if cleaned:
         return f"{cleaned}\n\n{BLOCKED_VALUATION_NOTICE}"
     return BLOCKED_VALUATION_NOTICE
@@ -79,10 +84,33 @@ def _valuation_quality(state: AgentState) -> dict:
 def _apply_limited_valuation_guard(draft: str, excluded_targets: list[str]) -> str:
     """保留可比指数判断，删除被排除指数的估值判断并补披露。"""
     cleaned = remove_excluded_target_valuation_claims(draft, excluded_targets)
+    cleaned = _fill_empty_required_sections(cleaned)
     notice = limited_valuation_notice(excluded_targets)
     if cleaned and notice:
         return f"{cleaned}\n\n{notice}"
     return cleaned or notice
+
+
+def _fill_empty_required_sections(draft: str) -> str:
+    """估值过滤清空固定章节时，补入不依赖缺失数据的保守说明。"""
+    lines = draft.splitlines()
+    for heading, fallback in EMPTY_SECTION_FALLBACKS.items():
+        for heading_index, line in enumerate(lines):
+            if line.strip() != heading:
+                continue
+
+            section_end = len(lines)
+            for next_index in range(heading_index + 1, len(lines)):
+                if lines[next_index].lstrip().startswith("## "):
+                    section_end = next_index
+                    break
+
+            section_lines = lines[heading_index + 1 : section_end]
+            if not any(line.strip() for line in section_lines):
+                lines[heading_index + 1 : heading_index + 1] = ["", fallback, ""]
+            break
+
+    return "\n".join(lines).strip()
 
 
 def content_node(state: AgentState) -> dict:
