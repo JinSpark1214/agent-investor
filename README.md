@@ -19,7 +19,7 @@
 - matplotlib 无界面图表
 - 飞书文字、图片推送与本地存档
 - `success / partial / failed` 最终运行状态
-- 46 个离线自动测试和 Ruff 检查
+- 47 个离线自动测试和 Ruff 检查
 - Docker 镜像与 Compose 启动方式，包含 Linux 无界面绘图和中文字体
 
 ## 数据流和失败边界
@@ -102,7 +102,7 @@ docker compose run --rm agent-investor python -m ruff check src tests
 
 Docker Desktop 必须处于运行状态。镜像内使用 Python 3.12、无界面绘图后端 `Agg` 和 Noto CJK 中文字体；Compose 只在运行时读取 `.env`，不会把密钥复制进镜像。
 
-2026-08-07 验收结果：镜像构建成功，容器内当时的36项测试和Ruff通过，真实行情与DeepSeek链路完成一次仅本地存档运行，中文图表正常。详见 [`docs/演示证据/2026-08-07-Docker运行验收.md`](docs/演示证据/2026-08-07-Docker运行验收.md)。当前版本已扩展为46项离线测试。
+2026-08-07 验收结果：镜像构建成功，容器内当时的36项测试和Ruff通过，真实行情与DeepSeek链路完成一次仅本地存档运行，中文图表正常。详见 [`docs/演示证据/2026-08-07-Docker运行验收.md`](docs/演示证据/2026-08-07-Docker运行验收.md)。当前版本已扩展为47项离线测试。
 
 ## 项目结构
 
