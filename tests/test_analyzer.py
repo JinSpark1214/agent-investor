@@ -5,6 +5,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 from src.agents.analyzer import (  # noqa: E402
+    ANALYSIS_SYSTEM_PROMPT,
     _align_comparison_series,
     _generate_comparison_chart,
     _generate_valuation_chart,
@@ -163,3 +164,11 @@ def test_generate_valuation_chart_skips_blocked_conclusion(tmp_path: Path):
 
     assert chart_path == ""
     assert not (tmp_path / "chart_valuation.png").exists()
+
+
+def test_analysis_prompt_is_private_objective_research_layer():
+    assert "单一用户" in ANALYSIS_SYSTEM_PROMPT
+    assert "客观研究底稿" in ANALYSIS_SYSTEM_PROMPT
+    assert "不负责直接生成买卖指令" in ANALYSIS_SYSTEM_PROMPT
+    assert "严格JSON" in ANALYSIS_SYSTEM_PROMPT
+    assert "你的读者" not in ANALYSIS_SYSTEM_PROMPT
